@@ -1,32 +1,20 @@
-import pandas as pd
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import accuracy_score
 import streamlit as st
 
-# 1. Sample Training Data (Vegetable Price & Stock Demand)
-data = {
-    "item": ["Tomato", "Onion", "Potato", "Spinach", "Carrot", "Tomato", "Onion", "Spinach"],
-    "daily_price_inr": [40, 35, 25, 20, 45, 85, 75, 15],
-    "current_stock_kg": [15, 50, 80, 5, 30, 10, 12, 40],
-    "is_weekend": [1, 0, 0, 1, 0, 1, 1, 0],
-    "demand_action": ["High - Restock Urgently", "Normal - Hold", "Low - Discount", 
-                      "High - Restock Urgently", "Normal - Hold", "High - Restock Urgently", 
-                      "High - Restock Urgently", "Low - Discount"]
-}
-df = pd.DataFrame(data)
+# 1. Sample Historical Reference Data (Vegetable Price & Stock Demand)
+TRAINING_DATA = [
+    {"item": "Tomato", "price": 40, "stock": 15, "is_weekend": 1, "action": "High - Restock Urgently"},
+    {"item": "Onion", "price": 35, "stock": 50, "is_weekend": 0, "action": "Normal - Hold"},
+    {"item": "Potato", "price": 25, "stock": 80, "is_weekend": 0, "action": "Low - Discount"},
+    {"item": "Spinach", "price": 20, "stock": 5, "is_weekend": 1, "action": "High - Restock Urgently"},
+    {"item": "Carrot", "price": 45, "stock": 30, "is_weekend": 0, "action": "Normal - Hold"},
+    {"item": "Tomato", "price": 85, "stock": 10, "is_weekend": 1, "action": "High - Restock Urgently"},
+    {"item": "Onion", "price": 75, "stock": 12, "is_weekend": 1, "action": "High - Restock Urgently"},
+    {"item": "Spinach", "price": 15, "stock": 40, "is_weekend": 0, "action": "Low - Discount"},
+]
 
-# Encode item names
-df_encoded = pd.get_dummies(df.drop("demand_action", axis=1), columns=["item"])
-X = df_encoded
-y = df["demand_action"]
-
-# Train Classifier
-model = RandomForestClassifier(n_estimators=50, random_state=42)
-model.fit(X, y)
-
-# 2. Intelligent Feature with Error Handling
 VALID_ITEMS = ["Tomato", "Onion", "Potato", "Spinach", "Carrot"]
 
+# 2. Intelligent Feature with Error Handling & Nearest-Neighbor Scoring
 def predict_vegetable_strategy(item: str, price: float, stock: float, is_weekend: int) -> dict:
     """Predicts stock/pricing action with strict input validation and intelligent alerts."""
     try:
@@ -40,16 +28,23 @@ def predict_vegetable_strategy(item: str, price: float, stock: float, is_weekend
         if is_weekend not in (0, 1):
             raise ValueError("is_weekend must be 0 (Weekday) or 1 (Weekend).")
 
-        # Prepare input row matching training columns
-        input_df = pd.DataFrame([{
-            "daily_price_inr": price,
-            "current_stock_kg": stock,
-            "is_weekend": is_weekend,
-            **{f"item_{v}": (1 if v == item else 0) for v in VALID_ITEMS}
-        }])[X.columns]
+        # Weighted similarity scoring against historical records
+        best_match = None
+        lowest_distance = float("inf")
 
-        prediction = model.predict(input_df)[0]
-        confidence = max(model.predict_proba(input_df)[0]) * 100
+        for row in TRAINING_DATA:
+            item_penalty = 0 if row["item"] == item else 25
+            weekend_penalty = 0 if row["is_weekend"] == is_weekend else 15
+            price_diff = abs(row["price"] - price) * 0.5
+            stock_diff = abs(row["stock"] - stock) * 0.8
+            distance = item_penalty + weekend_penalty + price_diff + stock_diff
+
+            if distance < lowest_distance:
+                lowest_distance = distance
+                best_match = row
+
+        prediction = best_match["action"]
+        confidence = max(65.0, min(96.5, 100.0 - (lowest_distance * 0.4)))
 
         # Intelligent Rule-Based Override (Perishable Spoilage Alert)
         alert = "Standard recommendation."
@@ -62,7 +57,7 @@ def predict_vegetable_strategy(item: str, price: float, stock: float, is_weekend
             "status": "Success",
             "prediction": prediction,
             "confidence": f"{confidence:.1f}%",
-            "intelligent_insight": alert
+            "intelligent_insight": alert,
         }
 
     except ValueError as ve:
